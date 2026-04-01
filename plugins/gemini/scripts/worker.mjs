@@ -31,7 +31,11 @@ async function main() {
 
     // Write results to log file
     const output = (result.stdout || '') + (result.stderr || '');
-    fs.writeFileSync(logFile, output);
+    try {
+      fs.writeFileSync(logFile, output);
+    } catch (logErr) {
+      console.error(`Failed to write log file: ${logErr.message}`);
+    }
 
     // Update status to completed or failed
     upsertJob(cwd, {
@@ -41,7 +45,11 @@ async function main() {
       exitCode: result.status
     });
   } catch (error) {
-    fs.writeFileSync(logFile, error.stack || error.message || String(error));
+    try {
+      fs.writeFileSync(logFile, error.stack || error.message || String(error));
+    } catch (logErr) {
+      console.error(`Failed to write error to log file: ${logErr.message}`);
+    }
     upsertJob(cwd, {
       id: jobId,
       status: 'failed',

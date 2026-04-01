@@ -17,57 +17,110 @@ export function resolveStateDir(cwd) {
   if (!fs.existsSync(stateDir)) {
     fs.mkdirSync(stateDir, { recursive: true });
   }
+  const jobsDir = path.join(stateDir, 'jobs');
+  if (!fs.existsSync(jobsDir)) {
+    fs.mkdirSync(jobsDir, { recursive: true });
+  }
   return stateDir;
 }
 
 /**
- * Loads the state from state.json in the resolved directory.
+ * Resolves the path to an individual job file.
+ *
+ * @param {string} cwd - The current working directory.
+ * @param {string} jobId - The job identifier.
+ * @returns {string} The absolute path to the job file.
+ */
+export function resolveJobFile(cwd, jobId) {
+  const stateDir = resolveStateDir(cwd);
+  return path.join(stateDir, 'jobs', `${jobId}.json`);
+}
+
+/**
+ * Loads the state from state.json in the resolved directory,
+ * aggregating all individual job files into the jobs array.
  *
  * @param {string} cwd - The current working directory.
  * @returns {object} The loaded state.
  */
 export function loadState(cwd) {
   const defaultState = { config: {}, jobs: [], lastSessionId: null };
-  const stateFile = path.join(resolveStateDir(cwd), 'state.json');
-  if (!fs.existsSync(stateFile)) {
-    return defaultState;
+  const stateDir = resolveStateDir(cwd);
+  const stateFile = path.join(stateDir, 'state.json');
+  
+  let state = { ...defaultState };
+  if (fs.existsSync(stateFile)) {
+    try {
+      const data = fs.readFileSync(stateFile, 'utf8');
+      state = { ...state, ...JSON.parse(data) };
+    } catch (err) {
+      // ignore
+    }
   }
-  try {
-    const data = fs.readFileSync(stateFile, 'utf8');
-    return JSON.parse(data);
-  } catch (err) {
-    return defaultState;
+
+  // Aggregate individual job files
+  const jobsDir = path.join(stateDir, 'jobs');
+  const jobs = [];
+  if (fs.existsSync(jobsDir)) {
+    try {
+      const files = fs.readdirSync(jobsDir);
+      for (const file of files) {
+        if (file.endsWith('.json')) {
+          try {
+            const jobData = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8'));
+            jobs.push(jobData);
+          } catch (err) {
+            // ignore malformed files
+          }
+        }
+      }
+    } catch (err) {
+      // ignore readdir errors
+    }
   }
+
+  // If we have individual jobs, they take precedence over any jobs array in state.json
+  if (jobs.length > 0) {
+    state.jobs = jobs;
+  }
+
+  return state;
 }
 
 /**
- * Saves the state to state.json.
+ * Saves the state to state.json, excluding the jobs array to avoid race conditions.
  *
  * @param {string} cwd - The current working directory.
  * @param {object} state - The state object to save.
  */
 export function saveState(cwd, state) {
+  const { jobs, ...rest } = state;
   const stateDir = resolveStateDir(cwd);
   const stateFile = path.join(stateDir, 'state.json');
   const tempFile = path.join(stateDir, `state.json.${Date.now()}.tmp`);
   
-  fs.writeFileSync(tempFile, JSON.stringify(state, null, 2));
+  fs.writeFileSync(tempFile, JSON.stringify(rest, null, 2));
   fs.renameSync(tempFile, stateFile);
 }
 
 /**
- * Updates or adds a job to the state's jobs array.
+ * Updates or adds a job to its individual job file.
  *
  * @param {string} cwd - The current working directory.
  * @param {object} job - The job object to upsert.
  */
 export function upsertJob(cwd, job) {
-  const state = loadState(cwd);
-  const index = state.jobs.findIndex(j => j.id === job.id);
-  if (index >= 0) {
-    state.jobs[index] = { ...state.jobs[index], ...job };
-  } else {
-    state.jobs.push(job);
+  const jobFile = resolveJobFile(cwd, job.id);
+  let currentJob = {};
+  
+  if (fs.existsSync(jobFile)) {
+    try {
+      currentJob = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
+    } catch (err) {
+      // ignore
+    }
   }
-  saveState(cwd, state);
+  
+  const updatedJob = { ...currentJob, ...job };
+  fs.writeFileSync(jobFile, JSON.stringify(updatedJob, null, 2));
 }
