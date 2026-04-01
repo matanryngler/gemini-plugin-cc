@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { resolveWorkspaceRoot } from './workspace.mjs';
 
@@ -12,7 +13,7 @@ import { resolveWorkspaceRoot } from './workspace.mjs';
 export function resolveStateDir(cwd) {
   const root = resolveWorkspaceRoot(cwd);
   const hash = createHash('sha256').update(root).digest('hex').slice(0, 12);
-  const stateDir = path.join(process.env.HOME || process.env.USERPROFILE, '.gemini-plugin-cc', hash);
+  const stateDir = path.join(os.homedir(), '.gemini-plugin-cc', hash);
   if (!fs.existsSync(stateDir)) {
     fs.mkdirSync(stateDir, { recursive: true });
   }
@@ -26,11 +27,17 @@ export function resolveStateDir(cwd) {
  * @returns {object} The loaded state.
  */
 export function loadState(cwd) {
+  const defaultState = { config: {}, jobs: [], lastSessionId: null };
   const stateFile = path.join(resolveStateDir(cwd), 'state.json');
   if (!fs.existsSync(stateFile)) {
-    return { config: {}, jobs: [], lastSessionId: null };
+    return defaultState;
   }
-  return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  try {
+    const data = fs.readFileSync(stateFile, 'utf8');
+    return JSON.parse(data);
+  } catch (err) {
+    return defaultState;
+  }
 }
 
 /**
@@ -40,8 +47,12 @@ export function loadState(cwd) {
  * @param {object} state - The state object to save.
  */
 export function saveState(cwd, state) {
-  const stateFile = path.join(resolveStateDir(cwd), 'state.json');
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+  const stateDir = resolveStateDir(cwd);
+  const stateFile = path.join(stateDir, 'state.json');
+  const tempFile = path.join(stateDir, `state.json.${Date.now()}.tmp`);
+  
+  fs.writeFileSync(tempFile, JSON.stringify(state, null, 2));
+  fs.renameSync(tempFile, stateFile);
 }
 
 /**
