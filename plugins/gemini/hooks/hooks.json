@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/stop-review-gate.mjs\"",
+        "timeout": 300
+      }
+    ]
+  }
+}
