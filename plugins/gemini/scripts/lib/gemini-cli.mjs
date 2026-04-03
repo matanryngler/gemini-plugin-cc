@@ -7,33 +7,46 @@ import { spawn, spawnSync } from 'node:child_process';
  * @param {Object} options - Execution options.
  * @param {string} [options.sessionId] - Optional session ID to add with `-r <id>`.
  * @param {string} [options.cwd] - The current working directory for the command.
- * @param {Object} [options.env] - Optional environment variables.
+ * @param {string} [options.env] - Optional environment variables.
+ * @param {string|string[]} [options.stdio] - Optional stdio configuration for spawn.
+ * @param {string} [options.input] - Optional input string to pipe to stdin.
  * @returns {Promise<Object>} The result of the execution, including status, stdout, stderr, and error.
  */
-export function runGemini(args, options = {}) {
+ export function runGemini(args, options = {}) {
   return new Promise((resolve) => {
     const finalArgs = [...args];
     // Only append sessionId if it doesn't already exist in args as -r or --session-id
     if (options.sessionId && !finalArgs.includes('-r') && !finalArgs.includes('--session-id')) {
       finalArgs.push('-r', options.sessionId);
     }
-    
+
     const child = spawn('gemini', finalArgs, {
       cwd: options.cwd,
-      env: { ...process.env, ...options.env }
+      env: { ...process.env, ...options.env },
+      stdio: options.stdio || 'pipe'
     });
+
+    if (options.input && child.stdin) {
+      child.stdin.write(options.input);
+      child.stdin.end();
+    }
+
 
     let stdout = '';
     let stderr = '';
     let error = null;
 
-    child.stdout.on('data', (data) => {
-      stdout += data.toString();
-    });
+    if (child.stdout) {
+      child.stdout.on('data', (data) => {
+        stdout += data.toString();
+      });
+    }
 
-    child.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
+    if (child.stderr) {
+      child.stderr.on('data', (data) => {
+        stderr += data.toString();
+      });
+    }
 
     child.on('error', (err) => {
       error = err;
@@ -48,6 +61,19 @@ export function runGemini(args, options = {}) {
       });
     });
   });
+}
+
+/**
+ * Extracts a session ID from Gemini CLI output.
+ * 
+ * @param {string} stdout - The output to search.
+ * @returns {string|null} The extracted session ID or null.
+ */
+export function extractSessionId(stdout) {
+  if (!stdout) return null;
+  const match = stdout.match(/Session ID: ([a-zA-Z0-9-]+)/i) || 
+                stdout.match(/session: ([a-zA-Z0-9-]+)/i);
+  return match ? match[1] : null;
 }
 
 /**

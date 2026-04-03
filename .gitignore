@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+.gemini-plugin-cc/
+*.log
+dist/
+coverage/
+.env

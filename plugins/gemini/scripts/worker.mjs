@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { runGemini } from './lib/gemini-cli.mjs';
-import { upsertJob, resolveStateDir } from './lib/state.mjs';
+import { runGemini, extractSessionId } from './lib/gemini-cli.mjs';
+import { upsertJob, resolveStateDir, loadState, saveState } from './lib/state.mjs';
 
 /**
  * Background worker script that runs a Gemini CLI command and updates the job status.
@@ -22,19 +22,27 @@ async function main() {
     id: jobId,
     status: 'running',
     logFile,
+    pid: process.pid,
     startedAt: new Date().toISOString()
   });
 
-  try {
-    // Execute Gemini CLI
-    const result = await runGemini(geminiArgs, { cwd });
+  console.log(`Starting background task: gemini ${geminiArgs.join(' ')}`);
 
-    // Write results to log file
-    const output = (result.stdout || '') + (result.stderr || '');
-    try {
-      fs.writeFileSync(logFile, output);
-    } catch (logErr) {
-      console.error(`Failed to write log file: ${logErr.message}`);
+  try {
+    // Execute Gemini CLI. We use 'pipe' to capture output and extract session ID,
+    // then manually write it back to stdout/stderr (which are redirected to logFile by the parent).
+    const result = await runGemini(geminiArgs, { cwd, stdio: 'pipe' });
+
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+
+    // Extract and update session ID
+    const newSessionId = extractSessionId(result.stdout);
+    if (newSessionId) {
+      const state = loadState(cwd);
+      state.lastSessionId = newSessionId;
+      saveState(cwd, state);
+      console.log(`Captured new Session ID: ${newSessionId}`);
     }
 
     // Update status to completed or failed
@@ -44,12 +52,14 @@ async function main() {
       completedAt: new Date().toISOString(),
       exitCode: result.status
     });
-  } catch (error) {
-    try {
-      fs.writeFileSync(logFile, error.stack || error.message || String(error));
-    } catch (logErr) {
-      console.error(`Failed to write error to log file: ${logErr.message}`);
+    
+    if (result.status === 0) {
+      console.log(`Background task ${jobId} completed successfully.`);
+    } else {
+      console.error(`Background task ${jobId} failed with exit code ${result.status}.`);
     }
+  } catch (error) {
+    console.error(`Worker error: ${error.stack || error.message || String(error)}`);
     upsertJob(cwd, {
       id: jobId,
       status: 'failed',
